@@ -32,7 +32,7 @@ If data corruption occurred at a known timestamp:
    If restoration created a new project reference:
    - Note the new database credentials and connection pooler string.
    - Update `DATABASE_URL` in Render environment groups (`studio-api`, `studio-worker`).
-   - Update `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` if project ref changed.
+   - Update `SUPABASE_URL` and `SUPABASE_SECRET_KEY` if project ref changed.
 
 ---
 

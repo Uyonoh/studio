@@ -187,7 +187,7 @@ if ($E2E) {
 
     if (-not $env:NEXT_PUBLIC_API_URL) { $env:NEXT_PUBLIC_API_URL = "http://127.0.0.1:3101" }
     if (-not $env:NEXT_PUBLIC_SUPABASE_URL) { $env:NEXT_PUBLIC_SUPABASE_URL = "http://127.0.0.1:3101" }
-    if (-not $env:NEXT_PUBLIC_SUPABASE_ANON_KEY) { $env:NEXT_PUBLIC_SUPABASE_ANON_KEY = "test-anon-key" }
+    if (-not $env:NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY) { $env:NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = if ($env:NEXT_PUBLIC_SUPABASE_ANON_KEY) { $env:NEXT_PUBLIC_SUPABASE_ANON_KEY } else { "test-publishable-key" } }
     if (-not $env:NEXT_TELEMETRY_DISABLED) { $env:NEXT_TELEMETRY_DISABLED = "1" }
     if (-not $env:E2E_USE_PROD) { $env:E2E_USE_PROD = "1" }
 

@@ -76,8 +76,8 @@ def test_render_blueprint_wires_env_groups_and_services() -> None:
     shared_keys = {env_var["key"] for env_var in groups["studio-shared"]["envVars"]}
     assert {
         "SUPABASE_URL",
-        "SUPABASE_ANON_KEY",
-        "SUPABASE_SERVICE_ROLE_KEY",
+        "SUPABASE_PUBLISHABLE_KEY",
+        "SUPABASE_SECRET_KEY",
         "SENTRY_DSN",
         "ADMIN_USER_IDS",
     } <= shared_keys

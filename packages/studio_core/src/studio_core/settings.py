@@ -20,15 +20,20 @@ class Settings(BaseSettings):
         default="http://127.0.0.1:54321",
         validation_alias=AliasChoices("SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_URL"),
     )
-    supabase_anon_key: str = Field(
-        default="anon-key",
+    # Prefer the new publishable/secret keys. The legacy anon/service_role
+    # aliases remain so existing deployments keep working during the migration.
+    supabase_publishable_key: str = Field(
+        default="publishable-key",
         validation_alias=AliasChoices(
-            "SUPABASE_ANON_KEY", "SUPABASE_PUBLISHABLE_KEY", "NEXT_PUBLIC_SUPABASE_ANON_KEY"
+            "SUPABASE_PUBLISHABLE_KEY",
+            "SUPABASE_ANON_KEY",
+            "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY",
+            "NEXT_PUBLIC_SUPABASE_ANON_KEY",
         ),
     )
-    supabase_service_role_key: str = Field(
-        default="service-role-key",
-        validation_alias=AliasChoices("SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_SECRET_KEY"),
+    supabase_secret_key: str = Field(
+        default="secret-key",
+        validation_alias=AliasChoices("SUPABASE_SECRET_KEY", "SUPABASE_SERVICE_ROLE_KEY"),
     )
     supabase_jwt_secret: str = Field(
         default="super-secret-jwt-token-with-at-least-32-characters-long",

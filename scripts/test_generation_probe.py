@@ -8,7 +8,7 @@ s = get_settings()
 login_req = urllib.request.Request(
     f"{s.supabase_url}/auth/v1/token?grant_type=password",
     data=json.dumps({"email": "dev@example.com", "password": "DevPassword123!"}).encode("utf-8"),
-    headers={"apikey": s.supabase_anon_key, "Content-Type": "application/json"},
+    headers={"apikey": s.supabase_publishable_key, "Content-Type": "application/json"},
     method="POST",
 )
 with urllib.request.urlopen(login_req) as r:

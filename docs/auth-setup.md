@@ -83,20 +83,22 @@ testing is not blocked.
 
 ```dotenv
 NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321
-NEXT_PUBLIC_SUPABASE_ANON_KEY=<local anon key>
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<local publishable key>
 NEXT_PUBLIC_API_URL=http://localhost:8000
 ```
 
 Copy from `apps/web/.env.example` if the file does not exist.
 
-Retrieve the local anon key with:
+Retrieve the local publishable key with:
 
 ```bash
 npx supabase status -o env
 ```
 
-Copy the printed `ANON_KEY` value into `NEXT_PUBLIC_SUPABASE_ANON_KEY`. The same
-command also prints `SERVICE_ROLE_KEY` for the root `.env` file.
+Copy the printed `PUBLISHABLE_KEY` value into
+`NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`. The same command also prints `SECRET_KEY`
+for the root `.env` file. Older CLI versions print these as `ANON_KEY` and
+`SERVICE_ROLE_KEY`.
 
 ---
 
@@ -167,7 +169,7 @@ development, or in the hosting provider's environment settings for deployments):
 
 ```dotenv
 NEXT_PUBLIC_SUPABASE_URL=https://<project-ref>.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=<project publishable/anon key>
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<project publishable key>
 NEXT_PUBLIC_API_URL=https://<api-origin>
 ```
 
