@@ -14,8 +14,8 @@ This runbook outlines the step-by-step procedures to rotate credentials and secr
 | `WEBHOOK_SIGNING_SECRET` | API, Worker | Render `studio-shared` group | Per-job webhook token HMACs |
 | `DATABASE_URL` | API, Worker | Render `studio-api`, `studio-worker` | Postgres connectivity |
 | `REDIS_URL` | API, Worker | Render Key Value link (`fromService`) | Queue transport and rate limiter |
-| `SUPABASE_SERVICE_ROLE_KEY` | API, Worker | Render `studio-shared` group | Admin DB/storage bypass |
-| `SUPABASE_ANON_KEY` | Web, API | Render `studio-shared`, Vercel env | Frontend Supabase client |
+| `SUPABASE_SECRET_KEY` | API, Worker | Render `studio-shared` group | Admin DB/storage bypass |
+| `SUPABASE_PUBLISHABLE_KEY` | Web, API | Render `studio-shared`, Vercel env | Frontend Supabase client |
 | `SUPABASE_JWT_SECRET` | API | Render `studio-api` | JWT token validation |
 | `SENTRY_DSN` | API, Worker, Web | Render, Vercel env | Error tracking telemetry |
 
@@ -79,9 +79,14 @@ This runbook outlines the step-by-step procedures to rotate credentials and secr
 1. In Supabase Dashboard: **Project Settings** → **API** → **JWT Settings** → **Generate new secret**.
    *(Caution: Invalidates existing user sessions; users will need to re-login).*
 2. Update `SUPABASE_JWT_SECRET` in Render `studio-api`.
-3. If anon/service-role keys were rotated:
-   - Update `SUPABASE_ANON_KEY` in Vercel project environment variables and redeploy web app.
-   - Update `SUPABASE_SERVICE_ROLE_KEY` in Render `studio-shared` group.
+3. If the publishable or secret API keys were rotated:
+   - Create the replacement key in Supabase **Settings → API Keys**.
+   - Update `SUPABASE_PUBLISHABLE_KEY` in the Vercel project environment
+     variables and redeploy the web app.
+   - Update `SUPABASE_PUBLISHABLE_KEY` and `SUPABASE_SECRET_KEY` in the Render
+     `studio-shared` group.
+   - After verifying traffic uses the new keys, deactivate the old key in the
+     Supabase dashboard.
 
 ---
 

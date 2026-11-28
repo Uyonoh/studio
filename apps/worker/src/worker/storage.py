@@ -48,8 +48,8 @@ class StorageClient:
         self.bucket = self.settings.storage_bucket
         self.base_url = f"{self.settings.supabase_url}/storage/v1"
         self.headers = {
-            "apikey": self.settings.supabase_service_role_key,
-            "Authorization": f"Bearer {self.settings.supabase_service_role_key}",
+            "apikey": self.settings.supabase_secret_key,
+            "Authorization": f"Bearer {self.settings.supabase_secret_key}",
         }
 
     async def upload_file(
@@ -58,7 +58,7 @@ class StorageClient:
         data: bytes,
         content_type: str = "application/octet-stream",
     ) -> str:
-        """Upload a file directly to Supabase storage using the service role key."""
+        """Upload a file directly to Supabase storage using the secret key."""
         url = f"{self.base_url}/object/{self.bucket}/{storage_path}"
         headers = {
             **self.headers,

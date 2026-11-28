@@ -15,7 +15,7 @@ const env = {
   PORT: "3100",
   NEXT_PUBLIC_API_URL: "http://127.0.0.1:3101",
   NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:3101",
-  NEXT_PUBLIC_SUPABASE_ANON_KEY: "test-anon-key",
+  NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "test-publishable-key",
   NEXT_TELEMETRY_DISABLED: "1",
 };
 

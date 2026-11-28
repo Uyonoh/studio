@@ -75,10 +75,10 @@ Notes:
   mode for the API zone; start in log-only for one week, then enforce.
 - Enable **Security → Bots → Verified bots** allow-list so provider webhooks
   and uptime monitors are not challenged.
-- Never place Supabase service-role keys, provider API keys, or webhook
+- Never place Supabase secret keys, provider API keys, or webhook
   signing secrets in Cloudflare Workers, Transform Rules, or Page Rules.
 - If a Worker is used for edge auth, it must only forward the user JWT; it
-  must not mint tokens or hold the service-role key.
+  must not mint tokens or hold the secret key.
 
 ## 5. Health checks and failover
 
@@ -121,7 +121,7 @@ the web app surfaces the message and does not auto-retry generation submits.
 3. For abusive authenticated users: lower `RATE_LIMIT_SUBMIT_PER_MINUTE` via
    environment and restart the API; the Redis buckets pick up the new capacity
    on the next request.
-4. For a compromised key: rotate `SUPABASE_SERVICE_ROLE_KEY`,
+4. For a compromised key: rotate `SUPABASE_SECRET_KEY`,
    `WEBHOOK_SIGNING_SECRET`, and provider tokens; never rotate by editing
    Cloudflare rules.
 5. After the incident: review 429/403 rates, tune the edge rules, and record

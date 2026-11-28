@@ -66,13 +66,13 @@ Copy the sample environment file to the repository root:
 ```bash
 cp .env.example .env
 ```
-The defaults in `.env.example` work out-of-the-box for local testing with the in-process `FakeProvider` and local Supabase/Redis. The Supabase key entries are placeholders; after starting Supabase (step 3.4) run `npx supabase status -o env` and replace `SUPABASE_ANON_KEY` and `SUPABASE_SERVICE_ROLE_KEY` in `.env` with the printed `ANON_KEY` and `SERVICE_ROLE_KEY`.
+The defaults in `.env.example` work out-of-the-box for local testing with the in-process `FakeProvider` and local Supabase/Redis. The Supabase key entries are placeholders; after starting Supabase (step 3.4) run `npx supabase status -o env` and replace `SUPABASE_PUBLISHABLE_KEY` and `SUPABASE_SECRET_KEY` in `.env` with the printed `PUBLISHABLE_KEY` and `SECRET_KEY`.
 
 The web app reads its own environment file. Create it once:
 ```bash
 cp apps/web/.env.example apps/web/.env.local
 ```
-Then set `NEXT_PUBLIC_SUPABASE_ANON_KEY` in `apps/web/.env.local` to the same `ANON_KEY` from `npx supabase status -o env`.
+Then set `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` in `apps/web/.env.local` to the same `PUBLISHABLE_KEY` from `npx supabase status -o env`.
 
 Google OAuth and magic-link email require a few provider-side settings (Google
 Cloud credentials, redirect URL allowlist, SMTP). See
@@ -107,7 +107,7 @@ Once Supabase is running, print the local credentials and copy them into your en
 ```bash
 npx supabase status -o env
 ```
-Use `ANON_KEY` for `SUPABASE_ANON_KEY` (root `.env`) and `NEXT_PUBLIC_SUPABASE_ANON_KEY` (`apps/web/.env.local`), and `SERVICE_ROLE_KEY` for `SUPABASE_SERVICE_ROLE_KEY` (root `.env`). These are local demo credentials, not production secrets.
+Use `PUBLISHABLE_KEY` for `SUPABASE_PUBLISHABLE_KEY` (root `.env`) and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (`apps/web/.env.local`), and `SECRET_KEY` for `SUPABASE_SECRET_KEY` (root `.env`). These are local demo credentials, not production secrets. Older Supabase CLI versions print the same values as `ANON_KEY` and `SERVICE_ROLE_KEY`; the legacy variable names are still accepted as fallbacks.
 
 ### 3.5 Seed Development User & Initial Models
 Apply migrations and create a local test user:
