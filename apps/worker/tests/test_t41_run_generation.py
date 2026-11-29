@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import uuid
-from typing import cast
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import cast
 from unittest.mock import AsyncMock, patch
 
 import pytest
