@@ -23,9 +23,16 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { AssetDetailDrawer } from "@/components/assets/asset-detail-drawer";
+import {
+  applyCameraLensToPrompt,
+  CAMERA_NONE,
+  CameraLensSelector,
+  LENS_NONE,
+} from "@/components/composer/camera-lens-selector";
 import { ModelPicker } from "@/components/composer/model-picker";
 import { SchemaParamsForm } from "@/components/composer/schema-params-form";
 import {
+  assetDisplayName,
   uploadAssetWithProgress,
   useAssets,
   type Asset,
@@ -50,7 +57,14 @@ import {
   type ParamValue,
   type ParamValues,
 } from "@/lib/generation-params";
-import { capabilitiesOfKind } from "@/lib/model-inputs";
+import {
+  capabilitiesOfKind,
+  clearConflictingGroups,
+  missingInputLabel,
+  missingRequiredCapabilities,
+  normalizeInputsForCapabilities,
+  preferredReferenceRole,
+} from "@/lib/model-inputs";
 import {
   familyPickerModel,
   groupModelFamilies,
@@ -86,10 +100,7 @@ function taskTypeFor(mode: ComposerMode, hasInputs: boolean): TaskType {
 }
 
 function assetName(asset: Asset): string {
-  const filename = asset.metadata?.filename;
-  if (typeof filename === "string" && filename.trim()) return filename;
-  const path = asset.storage_path ?? "";
-  return path.split("/").pop() || `${asset.kind}-${asset.id.slice(0, 8)}`;
+  return assetDisplayName(asset);
 }
 
 function assetToPin(asset: Asset): CanvasPin {
@@ -351,6 +362,8 @@ export function StudioCanvas({ projectId }: StudioCanvasProps) {
   const [isAdvancedOpen, setIsAdvancedOpen] = useState(false);
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
+  const [camera, setCamera] = useState(CAMERA_NONE);
+  const [lens, setLens] = useState(LENS_NONE);
 
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const referenceRef = useRef<HTMLDivElement>(null);
@@ -405,10 +418,8 @@ export function StudioCanvas({ projectId }: StudioCanvasProps) {
     () => capabilitiesOfKind(selectedModel, "image"),
     [selectedModel]
   );
-  const missingRequiredInput = imageCapabilities.find(
-    (capability) =>
-      capability.required && (inputsByRole[capability.role]?.length ?? 0) === 0
-  );
+  const missingInputs = missingRequiredCapabilities(imageCapabilities, inputsByRole);
+  const missingInputText = missingInputLabel(imageCapabilities, inputsByRole);
   const taskType: TaskType = selectedModel
     ? (selectedModel.task_type as TaskType)
     : taskTypeFor(mode, hasInputs);
@@ -434,6 +445,14 @@ export function StudioCanvas({ projectId }: StudioCanvasProps) {
     [projectId, queryClient]
   );
   useJobRealtime(projectId, handleJobChange);
+
+  // Queue confirmations are transient. Clear them after a beat so the prompt
+  // dock never accumulates stale job messages.
+  useEffect(() => {
+    if (!lastJob) return;
+    const timeout = window.setTimeout(() => setLastJob(null), 5000);
+    return () => window.clearTimeout(timeout);
+  }, [lastJob]);
 
   // Keep the selected family valid when the output mode or catalog changes.
   // Attaching references no longer changes the list, so this only fires when
@@ -482,29 +501,22 @@ export function StudioCanvas({ projectId }: StudioCanvasProps) {
       return;
     }
 
-    setInputsByRole((previous) => {
-      const next: Record<string, Asset[]> = {};
-      let changed = false;
-      for (const capability of referenceCapabilities) {
-        const current = previous[capability.role] ?? [];
-        const trimmed = current.slice(0, capability.max_count);
-        if (trimmed.length > 0) next[capability.role] = trimmed;
-        if (trimmed.length !== current.length) changed = true;
-      }
-      if (Object.keys(previous).some((role) => !(role in next))) changed = true;
-      return changed ? next : previous;
-    });
+    setInputsByRole((previous) =>
+      normalizeInputsForCapabilities(previous, referenceCapabilities)
+    );
   }, [selectedFamily, referenceCapabilities, hasInputs]);
 
   useEffect(() => {
-    if (!activeRole && referenceCapabilities.length > 0) {
-      setActiveRole(referenceCapabilities[0].role);
-    } else if (
-      activeRole &&
-      referenceCapabilities.length > 0 &&
+    const preferred = preferredReferenceRole(referenceCapabilities);
+    if (!preferred) {
+      if (activeRole) setActiveRole(null);
+      return;
+    }
+    if (
+      !activeRole ||
       !referenceCapabilities.some((capability) => capability.role === activeRole)
     ) {
-      setActiveRole(referenceCapabilities[0].role);
+      setActiveRole(preferred);
     }
   }, [activeRole, referenceCapabilities]);
 
@@ -549,8 +561,14 @@ export function StudioCanvas({ projectId }: StudioCanvasProps) {
       return;
     }
 
+    const preferredRole = preferredReferenceRole(capabilities);
     const target =
       (role && capabilities.find((capability) => capability.role === role)) ||
+      capabilities.find(
+        (capability) =>
+          capability.role === preferredRole &&
+          (inputsByRole[capability.role]?.length ?? 0) < capability.max_count
+      ) ||
       capabilities.find(
         (capability) =>
           (inputsByRole[capability.role]?.length ?? 0) < capability.max_count
@@ -564,9 +582,13 @@ export function StudioCanvas({ projectId }: StudioCanvasProps) {
         toast.error(`${target.label} accepts up to ${target.max_count} reference${target.max_count === 1 ? "" : "s"}.`);
         return previous;
       }
+      // Frames and references are mutually exclusive; choosing one mode drops
+      // the other so the request never mixes them.
+      const cleared = clearConflictingGroups(previous, capabilities, target.role);
+      const nextCurrent = cleared[target.role] ?? [];
       return {
-        ...previous,
-        [target.role]: [...current, asset].slice(0, target.max_count),
+        ...cleared,
+        [target.role]: [...nextCurrent, asset].slice(0, target.max_count),
       };
     });
   }
@@ -587,7 +609,9 @@ export function StudioCanvas({ projectId }: StudioCanvasProps) {
         toast.error(`${capability.label} accepts up to ${capability.max_count} reference${capability.max_count === 1 ? "" : "s"}.`);
         return previous;
       }
-      return { ...previous, [activeRole]: [...current, asset] };
+      const cleared = clearConflictingGroups(previous, referenceCapabilities, activeRole);
+      const nextCurrent = cleared[activeRole] ?? [];
+      return { ...cleared, [activeRole]: [...nextCurrent, asset] };
     });
   }
 
@@ -627,7 +651,7 @@ export function StudioCanvas({ projectId }: StudioCanvasProps) {
     return {
       model: model.slug,
       task_type: taskType,
-      prompt: prompt.trim() ? prompt.trim() : null,
+      prompt: applyCameraLensToPrompt(prompt, camera, lens) || null,
       inputs,
       params: normalizeParamValues(model.input_schema, params),
     };
@@ -687,8 +711,8 @@ export function StudioCanvas({ projectId }: StudioCanvasProps) {
     const noImageSupport = hasInputs && imageCapabilities.length === 0;
     const inputError = noImageSupport
       ? `${selectedFamily?.name ?? selectedModel.display_name} doesn't accept references.`
-      : missingRequiredInput
-        ? `Choose a ${missingRequiredInput.label.toLowerCase()} for this flow.`
+      : missingInputText
+        ? `Choose a ${missingInputText} for this flow.`
         : undefined;
 
     setFieldErrors(errors);
@@ -819,18 +843,31 @@ export function StudioCanvas({ projectId }: StudioCanvasProps) {
   const credits = selectedModel?.cost_credits ?? "—";
   const referenceCount = attachedAssets.length;
   const canGenerate =
-    Boolean(selectedModel) && !mutation.isPending && !missingRequiredInput;
+    Boolean(selectedModel) && !mutation.isPending && missingInputs.length === 0;
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
       <div
-        className="flex-1 overflow-y-auto px-4 pb-64 pt-2 sm:px-6 lg:px-8"
+        className="relative flex-1 overflow-y-auto px-4 pb-64 pt-2 sm:px-6 lg:px-8"
         style={{
           backgroundImage:
             "radial-gradient(circle at 1px 1px, rgba(154,161,178,0.14) 1px, transparent 0)",
           backgroundSize: "22px 22px",
         }}
       >
+        {/* Camera & lens selector rail on the right side of the canvas. */}
+        <div className="fixed right-4 top-1/2 -translate-y-1/2 z-30">
+          <CameraLensSelector
+            camera={camera}
+            lens={lens}
+            hideSelectionWhenCollapsed
+            onChange={(nextCamera, nextLens) => {
+              setCamera(nextCamera);
+              setLens(nextLens);
+            }}
+          />
+        </div>
+
         {pins.length === 0 ? (
           <div className="flex h-full min-h-[12rem] items-center justify-center px-6 text-center">
             <div className="max-w-sm space-y-2">
@@ -872,7 +909,7 @@ export function StudioCanvas({ projectId }: StudioCanvasProps) {
       {/* Prompt dock */}
       <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-[#0B0C10] via-[#0B0C10]/95 to-transparent px-3 pb-3 pt-10 sm:px-6 sm:pb-5">
         <div className="pointer-events-auto mx-auto w-full max-w-5xl">
-          {missingRequiredInput && selectedModel && (
+          {missingInputs.length > 0 && selectedModel && (
             <div
               role="alert"
               className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-xs text-amber-200"
@@ -883,7 +920,7 @@ export function StudioCanvas({ projectId }: StudioCanvasProps) {
                   <span className="font-semibold">
                     {selectedFamily?.name ?? selectedModel.display_name}
                   </span>{" "}
-                  requires a {missingRequiredInput.label.toLowerCase()} before you can generate.
+                  requires a {missingInputText} before you can generate.
                 </span>
               </span>
               <button
@@ -935,7 +972,7 @@ export function StudioCanvas({ projectId }: StudioCanvasProps) {
 
               {/* Main prompt card */}
               <div className="min-w-0 flex-1 rounded-2xl border border-[#262A35] bg-[#0F1117]/95 p-2.5 shadow-card backdrop-blur-xl sm:p-3">
-                <div className="flex items-stretch gap-2 sm:gap-3">
+                <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 sm:gap-3">
                   <label htmlFor="studio-canvas-prompt" className="sr-only">
                     Prompt
                   </label>
@@ -955,13 +992,13 @@ export function StudioCanvas({ projectId }: StudioCanvasProps) {
                         ? "Describe the image you want to create..."
                         : "Describe the video you want to create..."
                     }
-                    className="min-h-[3.25rem] flex-1 resize-none bg-transparent px-1.5 py-1 text-sm leading-relaxed text-[#E8EAF0] placeholder:text-[#9AA1B2]/80 focus:outline-none"
+                    className="col-start-1 row-start-1 min-h-[3.25rem] min-w-0 resize-none bg-transparent px-1.5 py-1 text-sm leading-relaxed text-[#E8EAF0] placeholder:text-[#9AA1B2]/80 focus:outline-none"
                   />
 
                   <button
                     type="submit"
                     disabled={!canGenerate}
-                    className="flex w-[5.5rem] shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl bg-[#D4FF3F] px-3 text-[#0B0C10] transition-all hover:bg-[#E2FF73] focus:outline-none focus:ring-2 focus:ring-[#D4FF3F] focus:ring-offset-2 focus:ring-offset-[#0F1117] active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 sm:w-24"
+                    className="col-start-2 row-span-2 row-start-1 flex w-24 flex-col items-center justify-center gap-1 rounded-xl bg-[#D4FF3F] px-3 py-2 text-[#0B0C10] transition-all hover:bg-[#E2FF73] focus:outline-none focus:ring-2 focus:ring-[#D4FF3F] focus:ring-offset-2 focus:ring-offset-[#0F1117] active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 sm:w-28"
                   >
                     {mutation.isPending ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -979,7 +1016,7 @@ export function StudioCanvas({ projectId }: StudioCanvasProps) {
                 </div>
 
                 {/* Compact horizontal controls */}
-                <div className="relative mt-2">
+                <div className="relative col-start-1 row-start-2">
                   <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                   <input
                     ref={uploadInputRef}

@@ -138,7 +138,7 @@ jobs:
       - name: Smoke test staging (real provider generation)
         env:
           SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.STAGING_SUPABASE_PUBLISHABLE_KEY || secrets.STAGING_SUPABASE_ANON_KEY }}
           SMOKE_USER_EMAIL: ${{ secrets.STAGING_SMOKE_USER_EMAIL }}
           SMOKE_USER_PASSWORD: ${{ secrets.STAGING_SMOKE_USER_PASSWORD }}
           SMOKE_PROJECT_ID: ${{ secrets.STAGING_SMOKE_PROJECT_ID }}
@@ -152,7 +152,7 @@ jobs:
           fi
           token_response="$(curl --fail --silent --show-error \
             --request POST "$SUPABASE_URL/auth/v1/token?grant_type=password" \
-            --header "apikey: $SUPABASE_ANON_KEY" \
+            --header "apikey: $SUPABASE_PUBLISHABLE_KEY" \
             --header "Content-Type: application/json" \
             --data "{\"email\":\"$SMOKE_USER_EMAIL\",\"password\":\"$SMOKE_USER_PASSWORD\"}")"
           SMOKE_USER_TOKEN="$(printf '%s' "$token_response" | jq -r '.access_token')"
@@ -216,7 +216,7 @@ jobs:
       - name: Smoke test production
         env:
           SUPABASE_URL: ${{ vars.PRODUCTION_SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ secrets.PRODUCTION_SUPABASE_ANON_KEY }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.PRODUCTION_SUPABASE_PUBLISHABLE_KEY || secrets.PRODUCTION_SUPABASE_ANON_KEY }}
           SMOKE_USER_EMAIL: ${{ secrets.PRODUCTION_SMOKE_USER_EMAIL }}
           SMOKE_USER_PASSWORD: ${{ secrets.PRODUCTION_SMOKE_USER_PASSWORD }}
           SMOKE_PROJECT_ID: ${{ secrets.PRODUCTION_SMOKE_PROJECT_ID }}
@@ -230,7 +230,7 @@ jobs:
           fi
           token_response="$(curl --fail --silent --show-error \
             --request POST "$SUPABASE_URL/auth/v1/token?grant_type=password" \
-            --header "apikey: $SUPABASE_ANON_KEY" \
+            --header "apikey: $SUPABASE_PUBLISHABLE_KEY" \
             --header "Content-Type: application/json" \
             --data "{\"email\":\"$SMOKE_USER_EMAIL\",\"password\":\"$SMOKE_USER_PASSWORD\"}")"
           SMOKE_USER_TOKEN="$(printf '%s' "$token_response" | jq -r '.access_token')"

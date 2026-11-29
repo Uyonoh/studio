@@ -14,6 +14,7 @@ from uuid import UUID
 
 import jwt
 import pytest
+from asyncpg.exceptions import UniqueViolationError
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from PIL import Image
@@ -51,6 +52,7 @@ def _asset_row(
     project_id: UUID | None = None,
     kind: str = "image",
     origin: str = "upload",
+    name: str | None = None,
     mime_type: str = "image/png",
 ) -> dict[str, Any]:
     now = datetime.now(UTC)
@@ -60,6 +62,7 @@ def _asset_row(
         "project_id": project_id or uuid.uuid4(),
         "kind": kind,
         "origin": origin,
+        "name": name,
         "storage_bucket": "media",
         "storage_path": "ws/proj/asset/file.png",
         "thumbnail_path": None,
@@ -101,7 +104,13 @@ async def test_request_upload_returns_201_and_url() -> None:
         return None
 
     conn.fetchrow = AsyncMock(side_effect=fetchrow_side_effect)
-    conn.fetchval = AsyncMock(return_value="editor")
+
+    async def fetchval_side_effect(query: str, *args: Any) -> Any:
+        if "count(*)" in query:
+            return 0
+        return "editor"
+
+    conn.fetchval = AsyncMock(side_effect=fetchval_side_effect)
     app = _make_app(conn)
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -192,7 +201,13 @@ async def test_request_upload_uses_url_safe_storage_name() -> None:
         return None
 
     conn.fetchrow = AsyncMock(side_effect=fetchrow_side_effect)
-    conn.fetchval = AsyncMock(return_value="editor")
+
+    async def fetchval_side_effect(query: str, *args: Any) -> Any:
+        if "count(*)" in query:
+            return 0
+        return "editor"
+
+    conn.fetchval = AsyncMock(side_effect=fetchval_side_effect)
     app = _make_app(conn)
 
     nasty_name = "vlc-record Converting file (2021) [720p] %20 weird.mp4"
@@ -214,13 +229,171 @@ async def test_request_upload_uses_url_safe_storage_name() -> None:
     claim = jwt.decode(token, options={"verify_signature": False})
     assert claim["url"] == f"media/{ws_id}/{proj_id}/{asset['id']}/original.mp4"
 
-    # The user-facing filename is preserved in metadata.
+    # Uploads now get a generated per-project name (img_1, vid_1, ...) so the
+    # raw filename never collides on idx_assets_project_kind_name. The original
+    # filename lives in metadata.
     insert_calls = [
         call for call in conn.fetchrow.call_args_list if "INSERT INTO public.assets" in call.args[0]
     ]
     assert len(insert_calls) == 1
-    metadata = json.loads(insert_calls[0].args[16])
+    insert_args = insert_calls[0].args
+    # name is the 5th bind parameter ($6) of the INSERT.
+    assert insert_args[5] == "vid_1"
+    metadata = json.loads(insert_args[17])
     assert metadata["filename"] == nasty_name
+
+
+@pytest.mark.asyncio
+async def test_request_upload_keeps_default_name_until_renamed() -> None:
+    """New uploads are not auto-named; they keep their original filename as the
+    default display name until the user renames them."""
+    uid = uuid.uuid4()
+    ws_id = uuid.uuid4()
+    proj_id = uuid.uuid4()
+
+    conn = _mock_conn()
+
+    async def fetchrow_side_effect(query: str, *args: Any) -> dict[str, Any] | None:
+        if "projects" in query and "archived_at IS NULL" in query:
+            return {"workspace_id": ws_id}
+        if "INSERT INTO public.assets" in query:
+            return _asset_row(workspace_id=ws_id, project_id=proj_id, name=None)
+        return None
+
+    conn.fetchrow = AsyncMock(side_effect=fetchrow_side_effect)
+
+    async def fetchval_side_effect(query: str, *args: Any) -> Any:
+        if "count(*)" in query:
+            return 0
+        return "editor"
+
+    conn.fetchval = AsyncMock(side_effect=fetchval_side_effect)
+    app = _make_app(conn)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post(
+            f"/v1/projects/{proj_id}/assets/uploads",
+            json={"mime_type": "image/png", "size_bytes": 1024, "filename": "photo.png"},
+            headers={"Authorization": f"Bearer {make_jwt(uid)}"},
+        )
+    assert resp.status_code == 201
+    insert_call = [
+        call for call in conn.fetchrow.call_args_list if "INSERT INTO public.assets" in call.args[0]
+    ][0]
+    # Uploads now get a generated per-project name (img_1, ...) instead of None.
+    assert insert_call.args[5] == "img_1"
+
+
+@pytest.mark.asyncio
+async def test_get_asset_includes_name() -> None:
+    uid = uuid.uuid4()
+    ws_id = uuid.uuid4()
+    asset = _asset_row(workspace_id=ws_id, name="vid_3", kind="video")
+
+    conn = _mock_conn()
+    conn.fetchrow = AsyncMock(return_value=asset)
+    conn.fetchval = AsyncMock(return_value="viewer")
+    app = _make_app(conn)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.get(
+            f"/v1/assets/{asset['id']}",
+            headers={"Authorization": f"Bearer {make_jwt(uid)}"},
+        )
+    assert resp.status_code == 200
+    assert resp.json()["name"] == "vid_3"
+
+
+@pytest.mark.asyncio
+async def test_rename_asset_happy_path() -> None:
+    uid = uuid.uuid4()
+    ws_id = uuid.uuid4()
+    asset = _asset_row(workspace_id=ws_id, name="img_1", origin="generated")
+
+    conn = _mock_conn()
+
+    async def fetchrow_side_effect(query: str, *args: Any) -> dict[str, Any] | None:
+        if "public.assets" in query:
+            return asset
+        return None
+
+    conn.fetchrow = AsyncMock(side_effect=fetchrow_side_effect)
+
+    async def fetchval_side_effect(query: str, *args: Any) -> Any:
+        return "editor"
+
+    conn.fetchval = AsyncMock(side_effect=fetchval_side_effect)
+
+    async def execute_side_effect(query: str, *args: Any) -> None:
+        if "SET name = $2" in query:
+            asset["name"] = args[1]
+
+    conn.execute = AsyncMock(side_effect=execute_side_effect)
+    app = _make_app(conn)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.patch(
+            f"/v1/assets/{asset['id']}",
+            json={"name": "sunset_photo"},
+            headers={"Authorization": f"Bearer {make_jwt(uid)}"},
+        )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["name"] == "sunset_photo"
+
+    update_calls = [c for c in conn.execute.call_args_list if "SET name = $2" in c.args[0]]
+    assert len(update_calls) == 1
+    assert update_calls[0].args[1] == asset["id"]
+    assert update_calls[0].args[2] == "sunset_photo"
+
+
+@pytest.mark.asyncio
+async def test_rename_asset_rejects_duplicate_name() -> None:
+    uid = uuid.uuid4()
+    ws_id = uuid.uuid4()
+    asset = _asset_row(workspace_id=ws_id, name="img_1")
+
+    conn = _mock_conn()
+    conn.fetchrow = AsyncMock(return_value=asset)
+    conn.fetchval = AsyncMock(return_value="editor")
+    conn.execute = AsyncMock(side_effect=UniqueViolationError("duplicate"))
+    app = _make_app(conn)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.patch(
+            f"/v1/assets/{asset['id']}",
+            json={"name": "img_1"},
+            headers={"Authorization": f"Bearer {make_jwt(uid)}"},
+        )
+    assert resp.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_rename_asset_rejects_viewer_and_bad_names() -> None:
+    uid = uuid.uuid4()
+    ws_id = uuid.uuid4()
+    asset = _asset_row(workspace_id=ws_id, name="img_1")
+
+    conn = _mock_conn()
+    conn.fetchrow = AsyncMock(return_value=asset)
+    conn.fetchval = AsyncMock(return_value="viewer")
+    app = _make_app(conn)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.patch(
+            f"/v1/assets/{asset['id']}",
+            json={"name": "new_name"},
+            headers={"Authorization": f"Bearer {make_jwt(uid)}"},
+        )
+        assert resp.status_code == 403
+
+        conn.fetchval = AsyncMock(return_value="editor")
+        resp = await client.patch(
+            f"/v1/assets/{asset['id']}",
+            json={"name": "bad name!"},
+            headers={"Authorization": f"Bearer {make_jwt(uid)}"},
+        )
+        assert resp.status_code == 400
 
 
 @pytest.mark.asyncio
@@ -540,6 +713,10 @@ async def test_list_models_advertises_multi_image_capabilities() -> None:
             "required": True,
             "max_count": 4,
             "label": "Source images",
+            "group": None,
+            "required_group": False,
+            "requires": None,
+            "description": None,
         }
     ]
 
@@ -780,3 +957,97 @@ async def test_complete_upload_rejects_invalid_media(
         if "metadata = metadata || $2::jsonb" in call.args[0] and '"failed"' in call.args[2]
     ]
     assert len(failed_updates) == 1
+
+    # Soft-delete of the failed draft frees its name for re-upload.
+    soft_delete_calls = [
+        call
+        for call in conn.execute.call_args_list
+        if "deleted_at = now()" in call.args[0] and '"failed"' in call.args[2]
+    ]
+    assert len(soft_delete_calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_complete_upload_processing_failure_soft_deletes_draft(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A processing failure soft-deletes the draft row so its name is freed."""
+    uid = uuid.uuid4()
+    pending = _pending_asset_row(filename="broken.png")
+    conn = _conn_returning_pending_then_ready(pending, pending)
+
+    async def boom(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("storage exploded")
+
+    monkeypatch.setattr("api.routers.assets.StorageClient", lambda: _FakeStorage())
+    monkeypatch.setattr(
+        "api.routers.assets._extract_upload_metadata",
+        AsyncMock(side_effect=boom),
+    )
+    app = _make_app(conn)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post(
+            f"/v1/assets/{pending['id']}/complete",
+            headers={"Authorization": f"Bearer {make_jwt(uid)}"},
+        )
+
+    assert resp.status_code == 502
+
+    soft_delete_calls = [
+        call for call in conn.execute.call_args_list if "deleted_at = now()" in call.args[0]
+    ]
+    assert len(soft_delete_calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_request_upload_retries_on_name_collision() -> None:
+    """A unique violation on the generated name retries with the next name."""
+    uid = uuid.uuid4()
+    ws_id = uuid.uuid4()
+    proj_id = uuid.uuid4()
+
+    conn = _mock_conn()
+
+    call_count = {"n": 0}
+
+    async def fetchrow_side_effect(query: str, *args: Any) -> dict[str, Any] | None:
+        if "projects" in query and "archived_at IS NULL" in query:
+            return {"workspace_id": ws_id}
+        if "INSERT INTO public.assets" in query:
+            call_count["n"] += 1
+            if call_count["n"] == 1:
+                from asyncpg.exceptions import UniqueViolationError
+
+                raise UniqueViolationError("duplicate key")
+            return _asset_row(workspace_id=ws_id, project_id=proj_id, name="img_2")
+        return None
+
+    conn.fetchrow = AsyncMock(side_effect=fetchrow_side_effect)
+
+    fetchval_calls = {"n": 0}
+
+    async def fetchval_side_effect(query: str, *args: Any) -> Any:
+        if "count(*)" in query:
+            fetchval_calls["n"] += 1
+            return fetchval_calls["n"] - 1  # 0 then 1
+        return "editor"
+
+    conn.fetchval = AsyncMock(side_effect=fetchval_side_effect)
+    app = _make_app(conn)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post(
+            f"/v1/projects/{proj_id}/assets/uploads",
+            json={"mime_type": "image/png", "size_bytes": 1024, "filename": "photo.png"},
+            headers={"Authorization": f"Bearer {make_jwt(uid)}"},
+        )
+    assert resp.status_code == 201
+
+    insert_calls = [
+        call for call in conn.fetchrow.call_args_list if "INSERT INTO public.assets" in call.args[0]
+    ]
+    assert len(insert_calls) == 2
+    # First attempt used img_1 and collided; second used img_2 and succeeded.
+    assert insert_calls[0].args[5] == "img_1"
+    assert insert_calls[1].args[5] == "img_2"

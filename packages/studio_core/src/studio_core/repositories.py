@@ -35,13 +35,23 @@ class ProjectRepository:
     def __init__(self, conn: asyncpg.Connection) -> None:
         self.conn = conn
 
-    async def get_by_id(self, project_id: UUID) -> Project | None:
-        query = """
-            SELECT id, workspace_id, name, description, cover_asset_id,
-                   created_by, created_at, updated_at, archived_at
-            FROM public.projects
-            WHERE id = $1 AND archived_at IS NULL
-        """
+    async def get_by_id(
+        self, project_id: UUID, *, include_archived: bool = False
+    ) -> Project | None:
+        if include_archived:
+            query = """
+                SELECT id, workspace_id, name, description, cover_asset_id,
+                       created_by, created_at, updated_at, archived_at
+                FROM public.projects
+                WHERE id = $1
+            """
+        else:
+            query = """
+                SELECT id, workspace_id, name, description, cover_asset_id,
+                       created_by, created_at, updated_at, archived_at
+                FROM public.projects
+                WHERE id = $1 AND archived_at IS NULL
+            """
         row = await self.conn.fetchrow(query, project_id)
         return Project.model_validate(dict(row)) if row else None
 
@@ -67,27 +77,32 @@ class ProjectRepository:
         workspace_id: UUID,
         limit: int = 50,
         before: datetime | None = None,
+        *,
+        include_archived: bool = False,
     ) -> list[Project]:
         if before:
             query = """
                 SELECT id, workspace_id, name, description, cover_asset_id,
                        created_by, created_at, updated_at, archived_at
                 FROM public.projects
-                WHERE workspace_id = $1 AND archived_at IS NULL AND created_at < $2
+                WHERE workspace_id = $1
+                  AND ($2::boolean OR archived_at IS NULL)
+                  AND created_at < $3
                 ORDER BY created_at DESC
-                LIMIT $3
+                LIMIT $4
             """
-            rows = await self.conn.fetch(query, workspace_id, before, limit)
+            rows = await self.conn.fetch(query, workspace_id, include_archived, before, limit)
         else:
             query = """
                 SELECT id, workspace_id, name, description, cover_asset_id,
                        created_by, created_at, updated_at, archived_at
                 FROM public.projects
-                WHERE workspace_id = $1 AND archived_at IS NULL
+                WHERE workspace_id = $1
+                  AND ($2::boolean OR archived_at IS NULL)
                 ORDER BY created_at DESC
-                LIMIT $2
+                LIMIT $3
             """
-            rows = await self.conn.fetch(query, workspace_id, limit)
+            rows = await self.conn.fetch(query, workspace_id, include_archived, limit)
         return [Project.model_validate(dict(r)) for r in rows]
 
     async def get_member_role(self, workspace_id: UUID, user_id: UUID) -> WorkspaceRole | None:
@@ -181,7 +196,7 @@ class AssetRepository:
 
     async def get_by_id(self, asset_id: UUID) -> Asset | None:
         query = """
-            SELECT id, workspace_id, project_id, kind, origin, storage_bucket,
+            SELECT id, workspace_id, project_id, kind, origin, name, storage_bucket,
                    storage_path, thumbnail_path, mime_type, size_bytes, width,
                    height, duration_ms, fps, source_job_id, parent_asset_id,
                    metadata, created_by, created_at, deleted_at
@@ -200,7 +215,7 @@ class AssetRepository:
         if not asset_ids:
             return []
         query = """
-            SELECT id, workspace_id, project_id, kind, origin, storage_bucket,
+            SELECT id, workspace_id, project_id, kind, origin, name, storage_bucket,
                    storage_path, thumbnail_path, mime_type, size_bytes, width,
                    height, duration_ms, fps, source_job_id, parent_asset_id,
                    metadata, created_by, created_at, deleted_at
@@ -223,6 +238,7 @@ class AssetRepository:
         kind: AssetKind,
         origin: AssetOrigin,
         storage_path: str,
+        name: str | None = None,
         storage_bucket: str = "media",
         thumbnail_path: str | None = None,
         mime_type: str | None = None,
@@ -238,20 +254,21 @@ class AssetRepository:
     ) -> Asset:
         query = """
             INSERT INTO public.assets (
-                workspace_id, project_id, kind, origin, storage_bucket,
+                workspace_id, project_id, kind, origin, name, storage_bucket,
                 storage_path, thumbnail_path, mime_type, size_bytes, width,
                 height, duration_ms, fps, source_job_id, parent_asset_id,
                 metadata, created_by
             ) VALUES (
-                $1, $2, $3, $4, $5,
-                $6, $7, $8, $9, $10,
-                $11, $12, $13, $14, $15,
-                $16, $17
+                $1, $2, $3, $4, $5, $6,
+                $7, $8, $9, $10, $11,
+                $12, $13, $14, $15, $16,
+                $17, $18
             )
-            RETURNING id, workspace_id, project_id, kind, origin, storage_bucket,
-                      storage_path, thumbnail_path, mime_type, size_bytes, width,
-                      height, duration_ms, fps, source_job_id, parent_asset_id,
-                      metadata, created_by, created_at, deleted_at
+            RETURNING id, workspace_id, project_id, kind, origin, name,
+                      storage_bucket, storage_path, thumbnail_path, mime_type,
+                      size_bytes, width, height, duration_ms, fps,
+                      source_job_id, parent_asset_id, metadata, created_by,
+                      created_at, deleted_at
         """
         row = await self.conn.fetchrow(
             query,
@@ -259,6 +276,7 @@ class AssetRepository:
             project_id,
             kind.value,
             origin.value,
+            name,
             storage_bucket,
             storage_path,
             thumbnail_path,
@@ -278,6 +296,42 @@ class AssetRepository:
         if isinstance(data["metadata"], str):
             data["metadata"] = json.loads(data["metadata"])
         return Asset.model_validate(data)
+
+    _KIND_NAME_PREFIX = {
+        AssetKind.IMAGE: "img",
+        AssetKind.VIDEO: "vid",
+    }
+
+    async def next_asset_name(self, project_id: UUID, kind: AssetKind) -> str:
+        """Return the next distinct display name for an asset in a project.
+
+        Names are kind-prefixed per-project sequences: ``img_1``, ``img_2``,
+        ``vid_1`` ... (``asset_1`` for other kinds). Callers should still be
+        prepared to handle a unique violation on ``name`` under concurrent
+        creation.
+        """
+        prefix = self._KIND_NAME_PREFIX.get(kind, "asset")
+        count = await self.conn.fetchval(
+            """
+            SELECT count(*) FROM public.assets
+            WHERE project_id = $1 AND kind = $2 AND deleted_at IS NULL
+            """,
+            project_id,
+            kind.value,
+        )
+        return f"{prefix}_{int(count) + 1}"
+
+    async def update_name(self, asset_id: UUID, name: str) -> None:
+        """Rename an asset. Raises asyncpg UniqueViolationError on clash."""
+        await self.conn.execute(
+            """
+            UPDATE public.assets
+            SET name = $2
+            WHERE id = $1 AND deleted_at IS NULL
+            """,
+            asset_id,
+            name,
+        )
 
 
 class JobRepository:
@@ -303,6 +357,21 @@ class JobRepository:
         if isinstance(data["params"], str):
             data["params"] = json.loads(data["params"])
         return GenerationJob.model_validate(data)
+
+    async def set_provider_job_id(self, job_id: UUID, provider_job_id: str) -> None:
+        """Persist a provider job id without changing the job status.
+
+        Called immediately after a provider submission so the id survives even
+        if the guarded ``submitting -> running`` transition fails or the worker
+        stalls. The ``IS NULL`` guard keeps an id that was already recorded (for
+        example by a concurrent webhook) instead of overwriting it.
+        """
+        query = """
+            UPDATE public.generation_jobs
+            SET provider_job_id = $2
+            WHERE id = $1 AND provider_job_id IS NULL
+        """
+        await self.conn.execute(query, job_id, provider_job_id)
 
     async def get_by_idempotency_key(
         self, workspace_id: UUID, idempotency_key: str

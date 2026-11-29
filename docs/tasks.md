@@ -12,7 +12,7 @@
 3. Write tests **with** the code, not after. A task is not done until its `Verify` commands pass.
 4. Commit per task: `feat(T3.5): generations endpoints` (Conventional Commits). Keep commits small and buildable.
 5. If blocked or a requirement is ambiguous, write the question in `docs/QUESTIONS.md`, make the safest minimal assumption, record it, and continue.
-6. Never commit secrets. Never use the Supabase service-role key in browser code.
+6. Never commit secrets. Never use the Supabase secret key in browser code.
 7. Before finishing a task, re-read its DoD line by line and confirm each item.
 
 ### Global conventions
@@ -58,7 +58,7 @@ docs/             design.md, adr/, runbooks/, BACKLOG.md, QUESTIONS.md
 ### Environment variables (reference)
 
 ```text
-SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_JWT_SECRET
+SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, SUPABASE_SECRET_KEY, SUPABASE_JWT_SECRET
 DATABASE_URL                # direct Postgres URL (worker/API)
 REDIS_URL
 STORAGE_BUCKET=media
@@ -101,7 +101,7 @@ ENVIRONMENT=local|staging|production
 **DoD**
 - [x] `scripts/dev-up.sh` works from a clean machine following the README only.
 - [x] `redis-cli -u $REDIS_URL ping` returns `PONG`; Supabase Studio reachable locally.
-**Verify:** run the script; curl `http://127.0.0.1:54321/rest/v1/` with anon key returns 200.
+**Verify:** run the script; curl `http://127.0.0.1:54321/rest/v1/` with the publishable key returns 200.
 
 ### [x] T0.3 CI skeleton
 **Depends:** T0.1
@@ -556,7 +556,7 @@ ENVIRONMENT=local|staging|production
 ### [ ] T7.7 Launch checklist
 **Depends:** all above
 **DoD**
-- [ ] RLS tests green; no service-role key in web bundle (grep build output).
+- [ ] RLS tests green; no secret key in web bundle (grep build output).
 - [ ] Backups enabled on Supabase; retention policy for `job_events` documented (monthly partitions or scheduled purge).
 - [ ] Provider spend limits/budgets set at the provider dashboards; credits seeded for test users only.
 - [ ] Load test: 50 concurrent generations on staging with FakeProvider complete without stuck jobs; 10 real jobs per task type succeed.

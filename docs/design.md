@@ -529,7 +529,7 @@ flowchart LR
 - **Environments:** local (Supabase CLI + Docker Compose with Redis), preview per PR, staging, production. Separate Supabase projects for staging and production.
 - **Deploy order:** run migrations first (expand), deploy API and worker, then web; remove old columns only in a later release (contract). Workers drain gracefully on `SIGTERM` and unfinished jobs are picked up by the reconciler.
 - **Infrastructure as code:** `render.yaml` blueprint (web service, worker, cron, Redis), Vercel project config, Cloudflare DNS/WAF rules (Terraform optional later).
-- **Secrets:** provider keys, Supabase service role key and webhook secrets live in Render/Vercel environment groups only; the service-role key is never exposed to the browser.
+- **Secrets:** provider keys, Supabase secret key and webhook secrets live in Render/Vercel environment groups only; the secret key is never exposed to the browser.
 - **Observability:** structured JSON logs with `request_id` and `job_id`; Sentry (API, worker, web); metrics for queue depth, time-in-state per status, provider latency/error rate, cost per job; alerts on stuck jobs and failure-rate spikes. OpenTelemetry traces from API through worker add depth later.
 
 ### 7.4 Security and operations checklist

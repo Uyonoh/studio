@@ -34,6 +34,8 @@ export interface Asset {
   project_id: string;
   kind: "image" | "video" | string;
   origin: "upload" | "generated" | "derived" | string;
+  /** User-assigned display name (e.g. ``img_1``, ``vid_3``); editable in the viewer. */
+  name: string | null;
   mime_type: string | null;
   size_bytes: number | null;
   width: number | null;
@@ -54,6 +56,17 @@ export interface Asset {
 export interface AssetListResponse {
   items: Asset[];
   next_cursor: string | null;
+}
+
+/** Best-effort display name for an asset, falling back through metadata, storage path, and id. */
+export function assetDisplayName(asset: Asset): string {
+  if (asset.name?.trim()) return asset.name.trim();
+  const filename = asset.metadata?.filename;
+  if (typeof filename === "string" && filename.trim()) return filename.trim();
+  const path = asset.storage_path ?? "";
+  const last = path.split("/").pop();
+  if (last) return last;
+  return `${asset.kind}-${asset.id.slice(0, 8)}`;
 }
 
 export interface AssetFilters {
@@ -127,6 +140,9 @@ export function useDeleteAsset(projectId?: string | null) {
     onSuccess: (deletedId) => {
       toast.success("Asset deleted");
       queryClient.invalidateQueries({ queryKey: ["assets", projectId] });
+      // Generation jobs embed their output assets. Refetch them too, otherwise
+      // the canvas can rebuild a deleted asset's pin from a cached job payload.
+      queryClient.invalidateQueries({ queryKey: ["generations", projectId] });
       queryClient.removeQueries({ queryKey: ["asset", deletedId] });
     },
     onError: (err) => {
@@ -174,7 +190,6 @@ export async function uploadAssetWithProgress({
 
   // 2. Request signed upload URL
   let assetId: string | undefined;
-  let uploadConfirmed = false;
   try {
     const uploadInitRes = await client.POST("/v1/projects/{project_id}/assets/uploads", {
       params: { path: { project_id: projectId } },
@@ -219,7 +234,6 @@ export async function uploadAssetWithProgress({
       xhr.onabort = () => reject(new Error("Upload aborted"));
       xhr.send(file);
     });
-    uploadConfirmed = true;
 
     // 4. Confirm completion with backend (probes metadata, generates a
     //    thumbnail/poster frame, and marks the asset ready).
@@ -234,9 +248,10 @@ export async function uploadAssetWithProgress({
 
     return completeRes.data as unknown as Asset;
   } catch (err) {
-    if (assetId && !uploadConfirmed) {
-      // The draft row was created but the object never reached storage; remove
-      // it so it cannot linger as an invisible pending asset.
+    if (assetId) {
+      // Any failure after the draft row exists leaves an invisible asset behind.
+      // Remove it (the server also soft-deletes failed processing) so the name
+      // is freed and a retry starts from a clean slate.
       try {
         await client.DELETE("/v1/assets/{asset_id}", {
           params: { path: { asset_id: assetId } },

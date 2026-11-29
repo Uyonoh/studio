@@ -1,7 +1,7 @@
 """Supabase Storage helpers for the API.
 
-The API uses the service-role key to read uploaded objects (to probe them) and
-to write derived objects such as thumbnails. Signed URLs are still used for
+The API uses the Supabase secret key to read uploaded objects (to probe them)
+and to write derived objects such as thumbnails. Signed URLs are still used for
 client-facing downloads; these helpers are for server-side access only.
 """
 
@@ -23,15 +23,15 @@ def _encode_path(path: str) -> str:
 
 
 class StorageClient:
-    """Minimal service-role client for Supabase Storage."""
+    """Minimal secret-key client for Supabase Storage."""
 
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
         self.bucket = self.settings.storage_bucket
         self.base_url = f"{self.settings.supabase_url}/storage/v1"
         self.headers = {
-            "apikey": self.settings.supabase_service_role_key,
-            "Authorization": f"Bearer {self.settings.supabase_service_role_key}",
+            "apikey": self.settings.supabase_secret_key,
+            "Authorization": f"Bearer {self.settings.supabase_secret_key}",
         }
 
     async def download_file(
@@ -59,7 +59,7 @@ class StorageClient:
         data: bytes,
         content_type: str = "application/octet-stream",
     ) -> str:
-        """Upload (or overwrite) an object using the service-role key."""
+        """Upload (or overwrite) an object using the secret key."""
         url = f"{self.base_url}/object/{self.bucket}/{_encode_path(storage_path)}"
         headers = {
             **self.headers,

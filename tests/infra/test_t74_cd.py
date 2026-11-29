@@ -99,6 +99,7 @@ def test_workflow_uses_secrets_and_vars_not_hardcoded_values() -> None:
     assert "${{ secrets." in text
     assert "${{ vars." in text
     for marker in (
+        "SUPABASE_SECRET_KEY",
         "SUPABASE_SERVICE_ROLE_KEY",
         "SUPABASE_STAGING_DB_URL=",
         "postgresql://",

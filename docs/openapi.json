@@ -63,6 +63,20 @@
         "title": "AssetListResponse",
         "type": "object"
       },
+      "AssetRenameRequest": {
+        "description": "New display name for an asset.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "AssetRenameRequest",
+        "type": "object"
+      },
       "AssetResponse": {
         "description": "Asset representation with signed download URL.",
         "properties": {
@@ -138,6 +152,17 @@
               }
             ],
             "title": "Mime Type"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
           },
           "origin": {
             "title": "Origin",
@@ -731,6 +756,28 @@
       "InputCapabilityResponse": {
         "description": "A media slot the model accepts, with its limits.",
         "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group"
+          },
           "kind": {
             "title": "Kind",
             "type": "string"
@@ -746,6 +793,22 @@
           "required": {
             "title": "Required",
             "type": "boolean"
+          },
+          "required_group": {
+            "default": false,
+            "title": "Required Group",
+            "type": "boolean"
+          },
+          "requires": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requires"
           },
           "role": {
             "title": "Role",
@@ -1625,6 +1688,63 @@
         "tags": [
           "assets"
         ]
+      },
+      "patch": {
+        "description": "Rename an asset.\n\nNames are distinct within a project and kind (``img_1``, ``vid_3``,\n...). Editors of the workspace can rename any asset; viewers cannot.",
+        "operationId": "rename_asset_v1_assets__asset_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Asset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssetRenameRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Rename an asset",
+        "tags": [
+          "assets"
+        ]
       }
     },
     "/v1/assets/{asset_id}/complete": {
@@ -1937,7 +2057,7 @@
     },
     "/v1/projects/{project_id}": {
       "delete": {
-        "description": "Soft-archive a project (sets archived_at).",
+        "description": "Archive a project, or permanently delete it when ``permanent=true``.\n\nArchiving is a soft-delete (sets ``archived_at``). Permanent deletion\nremoves the project row, cascading to its assets and generations.",
         "operationId": "archive_project_v1_projects__project_id__delete",
         "parameters": [
           {
@@ -1948,6 +2068,16 @@
               "format": "uuid",
               "title": "Project Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "permanent",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Permanent",
+              "type": "boolean"
             }
           }
         ],
@@ -2696,7 +2826,7 @@
     },
     "/v1/workspaces/{workspace_id}/projects": {
       "get": {
-        "description": "List projects in the workspace with cursor pagination.",
+        "description": "List projects in the workspace with cursor pagination.\n\nArchived projects are hidden by default; pass ``include_archived=true`` to\ninclude them (the client filters out active projects for its archive view).",
         "operationId": "list_projects_v1_workspaces__workspace_id__projects_get",
         "parameters": [
           {
@@ -2735,6 +2865,16 @@
                 }
               ],
               "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_archived",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Archived",
+              "type": "boolean"
             }
           }
         ],
